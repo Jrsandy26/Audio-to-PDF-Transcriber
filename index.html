@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio to PDF Transcriber</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Font - Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <!-- jsPDF for PDF Generation (html2canvas is removed as we use native text rendering) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8">
+
+    <div class="max-w-4xl mx-auto">
+        <header class="text-center mb-10">
+            <h1 class="text-4xl font-extrabold text-gray-800">🎙️ Audio-to-PDF Transcriber</h1>
+            <p class="mt-2 text-gray-600">Upload an audio file (.mp3, .wav, etc.) and generate a clean, downloadable transcription PDF.</p>
+        </header>
+
+        <!-- Main Card Container -->
+        <div class="bg-white p-6 sm:p-10 rounded-xl shadow-2xl border border-gray-100">
+
+            <!-- Input Section -->
+            <div id="input-section" class="space-y-6">
+                
+                <!-- 1. Audio File Input -->
+                <label for="audioFile" class="block text-lg font-medium text-gray-700">1. Select Audio File</label>
+                <input type="file" id="audioFile" accept="audio/*" class="block w-full text-sm text-gray-900 border border-gray-300 rounded-lg cursor-pointer bg-gray-50 p-3
+                       file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold
+                       file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                <p class="text-sm text-gray-500 mt-2">The maximum recommended file size is currently 20MB, though API limits may be lower (typically ~10MB).</p>
+
+                <!-- 2. Language Selection -->
+                <div>
+                    <label for="languageSelect" class="block text-lg font-medium text-gray-700">2. Select Transcription Language</label>
+                    <select id="languageSelect" class="mt-1 block w-full pl-3 pr-10 py-3 text-base border-gray-300 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm rounded-lg border shadow-sm bg-white">
+                        <option value="">Auto-detect Language</option>
+                        <option value="English">English</option>
+                        <option value="Spanish">Spanish</option>
+                        <option value="French">French</option>
+                        <option value="German">German</option>
+                        <option value="Mandarin Chinese">Mandarin Chinese</option>
+                        <option value="Japanese">Japanese</option>
+                        <option value="Korean">Korean</option>
+                        <option value="Portuguese">Portuguese</option>
+                    </select>
+                </div>
+
+                <div class="pt-4 flex justify-center sm:justify-end">
+                    <button id="transcribeButton"
+                            class="w-full sm:w-auto px-8 py-3 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                            disabled>
+                        Start Transcription
+                    </button>
+                </div>
+            </div>
+
+            <!-- Loading Indicator -->
+            <div id="loading-indicator" class="hidden text-center mt-8 p-6 bg-yellow-50 rounded-lg border border-yellow-200">
+                <div class="flex items-center justify-center space-x-3">
+                    <div class="w-6 h-6 border-4 border-indigo-300 border-t-indigo-600 rounded-full animate-spin"></div>
+                    <span class="text-lg font-medium text-indigo-700">Transcribing Audio... This may take a moment.</span>
+                </div>
+            </div>
+
+            <!-- Error Message -->
+            <div id="error-message" class="hidden mt-8 p-4 bg-red-100 border border-red-400 text-red-700 rounded-lg" role="alert">
+                <p class="font-bold">Error:</p>
+                <p id="error-text"></p>
+            </div>
+
+            <!-- Result Section -->
+            <div id="result-section" class="hidden mt-10">
+                <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">3. Transcription Result</h2>
+
+                <!-- The content box - now only holds text for display, not for image conversion -->
+                <div id="transcription-content" class="bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-inner min-h-[200px] whitespace-pre-wrap">
+                    <p class="text-gray-500 italic">Transcription will appear here...</p>
+                </div>
+
+                <div class="flex justify-end mt-6">
+                    <button id="downloadPdfButton"
+                            class="px-6 py-3 bg-emerald-600 text-white font-semibold rounded-lg shadow-md hover:bg-emerald-700 transition duration-300 flex items-center disabled:opacity-50 disabled:cursor-not-allowed"
+                            disabled>
+                        <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        Download as PDF
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script type="module">
+        // Global variable for API key (managed by the environment)
+        const apiKey = "";
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+        // DOM Elements
+        const fileInput = document.getElementById('audioFile');
+        const transcribeButton = document.getElementById('transcribeButton');
+        const downloadPdfButton = document.getElementById('downloadPdfButton');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const errorContainer = document.getElementById('error-message');
+        const errorText = document.getElementById('error-text');
+        const resultSection = document.getElementById('result-section');
+        const transcriptionContent = document.getElementById('transcription-content');
+        const languageSelect = document.getElementById('languageSelect'); 
+        
+        let base64AudioData = null;
+        let mimeType = null;
+
+        // --- Utility Functions ---
+
+        /**
+         * Hides or shows status/result sections.
+         */
+        function updateUI(showLoading = false, showError = false, showResult = false) {
+            loadingIndicator.classList.toggle('hidden', !showLoading);
+            errorContainer.classList.toggle('hidden', !showError);
+            resultSection.classList.toggle('hidden', !showResult);
+            transcribeButton.disabled = showLoading;
+            fileInput.disabled = showLoading;
+            languageSelect.disabled = showLoading; 
+        }
+
+        /**
+         * Converts a File object to a base64 string.
+         * @param {File} file The audio file to convert.
+         * @returns {Promise<string>} Base64 data string.
+         */
+        function fileToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.readAsDataURL(file);
+                reader.onload = () => resolve(reader.result.split(',')[1]);
+                reader.onerror = (error) => reject(error);
+            });
+        }
+
+        // --- Core Application Logic ---
+
+        fileInput.addEventListener('change', async (event) => {
+            const file = event.target.files[0];
+            updateUI(); // Reset UI on new file selection
+
+            if (file) {
+                // Check for file size limit (20MB requested, but API limit is around 10MB)
+                const MAX_SIZE_BYTES = 20 * 1024 * 1024; 
+                if (file.size > MAX_SIZE_BYTES) {
+                    errorText.textContent = 'File size exceeds the 20MB limit. Please choose a smaller file.';
+                    updateUI(false, true, false);
+                    transcribeButton.disabled = true;
+                    return;
+                }
+
+                transcribeButton.disabled = true; 
+                downloadPdfButton.disabled = true;
+                transcriptionContent.innerHTML = '<p class="text-gray-500 italic">File selected. Click "Start Transcription" when ready.</p>';
+
+                try {
+                    base64AudioData = await fileToBase64(file);
+                    mimeType = file.type;
+                    transcribeButton.disabled = false;
+                } catch (error) {
+                    console.error("Error reading file:", error);
+                    errorText.textContent = 'Could not read file. Please try a different audio file.';
+                    updateUI(false, true, false);
+                    transcribeButton.disabled = true;
+                }
+            } else {
+                transcribeButton.disabled = true;
+                base64AudioData = null;
+                mimeType = null;
+            }
+        });
+
+        transcribeButton.addEventListener('click', () => {
+            if (base64AudioData && mimeType) {
+                transcribeAudio(base64AudioData, mimeType);
+            } else {
+                errorText.textContent = 'Please select a valid audio file first.';
+                updateUI(false, true, false);
+            }
+        });
+        
+        // --- Gemini API Call with Exponential Backoff ---
+
+        async function fetchWithExponentialBackoff(fetchCall, maxRetries = 5) {
+            for (let attempt = 1; attempt <= maxRetries; attempt++) {
+                try {
+                    const response = await fetchCall();
+                    if (!response.ok) {
+                        // Throw error to trigger retry logic for server errors
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response;
+                } catch (error) {
+                    if (attempt === maxRetries) {
+                        throw error; // Re-throw final error
+                    }
+                    // Wait with exponential backoff
+                    const delay = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        async function transcribeAudio(audioData, audioMimeType) {
+            updateUI(true); // Show loading, disable buttons
+
+            const selectedLanguage = languageSelect.value;
+            let userPrompt = "Transcribe the following audio file completely and accurately. Output only the plain text transcription.";
+
+            // Adjust prompt based on selected language
+            if (selectedLanguage) {
+                userPrompt = `Transcribe the following audio file. The expected language for transcription is ${selectedLanguage}. Provide the complete and accurate transcription, and output only the plain text result.`;
+            }
+
+            const payload = {
+                contents: [
+                    {
+                        role: "user",
+                        parts: [
+                            { text: userPrompt },
+                            {
+                                inlineData: {
+                                    mimeType: audioMimeType,
+                                    data: audioData
+                                }
+                            }
+                        ]
+                    }
+                ],
+            };
+
+            const fetchCall = () => fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            try {
+                const response = await fetchWithExponentialBackoff(fetchCall);
+                const result = await response.json();
+                
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (text) {
+                    // Display the transcription
+                    transcriptionContent.textContent = text;
+                    updateUI(false, false, true);
+                    downloadPdfButton.disabled = false;
+
+                } else {
+                    const errorMessage = result.error?.message || "Transcription failed: API returned no text content. The file might be corrupted or too large.";
+                    console.error("API Error:", result);
+                    errorText.textContent = errorMessage;
+                    updateUI(false, true, false);
+                }
+
+            } catch (error) {
+                console.error("Transcription failed after retries:", error);
+                errorText.textContent = `Network or API error occurred: ${error.message}. Please check console for details.`;
+                updateUI(false, true, false);
+            }
+        }
+
+        // --- PDF Generation Logic (Refactored to use native jsPDF text for professional look) ---
+
+        downloadPdfButton.addEventListener('click', generatePDF);
+
+        async function generatePDF() {
+            const { jsPDF } = window.jspdf;
+            
+            // Temporarily disable and change button text
+            downloadPdfButton.disabled = true;
+            downloadPdfButton.innerHTML = `<div class="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></div> Generating PDF...`;
+
+            try {
+                const doc = new jsPDF('p', 'mm', 'a4');
+                
+                // Professional PDF settings
+                const margin = 20; // 20mm margin on all sides
+                const pageWidth = doc.internal.pageSize.getWidth();
+                const pageHeight = doc.internal.pageSize.getHeight();
+                let currentY = margin;
+                const lineHeight = 6; // Space between lines
+                const bodyFontSize = 11;
+                const maxLineLength = pageWidth - 2 * margin; // Text area width
+                const maxContentHeight = pageHeight - 2 * margin; // Max height for content per page
+
+                // 1. Get raw text content
+                const rawText = transcriptionContent.textContent.trim();
+                if (!rawText) {
+                    throw new Error("No transcription text available.");
+                }
+
+                // --- Header & Metadata ---
+                
+                // Title
+                const title = "Audio Transcription Report";
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(18);
+                doc.text(title, margin, currentY);
+                currentY += 10;
+                
+                // Metadata
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'italic');
+                doc.text(`Date: ${new Date().toLocaleDateString()}`, margin, currentY);
+                doc.text(`Language: ${languageSelect.options[languageSelect.selectedIndex].text}`, margin, currentY + 5);
+                currentY += 15;
+
+                // --- Body Content ---
+
+                // Reset font for body content
+                doc.setFontSize(bodyFontSize);
+                doc.setFont('helvetica', 'normal');
+
+                // Split text into lines that fit within the page width
+                // jsPDF handles wrapping automatically based on the width (maxLineLength)
+                const textLines = doc.splitTextToSize(rawText, maxLineLength);
+
+                // Process and paginate the text lines
+                for (let i = 0; i < textLines.length; i++) {
+                    // Check if a new page is needed (with some buffer)
+                    if (currentY + lineHeight > maxContentHeight) {
+                        doc.addPage();
+                        currentY = margin; // Reset Y position for new page
+                        
+                        // Optional: Add page number or repeated header here if needed
+                    }
+
+                    // Add the line of text
+                    doc.text(textLines[i], margin, currentY);
+                    currentY += lineHeight;
+                }
+                
+                // 4. Download the PDF
+                const fileName = `Transcription_${new Date().toISOString().slice(0, 10)}.pdf`;
+                doc.save(fileName);
+
+            } catch (error) {
+                console.error("Error generating PDF:", error);
+                errorText.textContent = `PDF generation failed: ${error.message}`;
+                updateUI(false, true, true); // Show error, keep result visible
+            } finally {
+                // Restore the button state
+                downloadPdfButton.disabled = false;
+                downloadPdfButton.innerHTML = `<svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>Download as PDF`;
+            }
+        }
+
+        // --- Initial State Setup ---
+
+        window.onload = () => {
+            // Initialize button states
+            transcribeButton.disabled = true;
+            downloadPdfButton.disabled = true;
+
+            // Check if a file is already selected on load (though usually empty)
+            if (fileInput.files.length > 0) {
+                fileInput.dispatchEvent(new Event('change'));
+            }
+        };
+
+    </script>
+</body>
+</html>
